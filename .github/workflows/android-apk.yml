@@ -26,6 +26,10 @@ jobs:
           gradle-version: '8.10.2'
       - name: Auditoria Android Lint e testes
         run: gradle --no-daemon lintDebug testDebugUnitTest
+      - name: Mostrar relatorio Lint completo
+        if: always()
+        run: |
+          find app/build -name 'lint-results-debug.txt' -type f -print -exec cat {} \;
       - name: Publicar relatorio Lint
         if: always()
         uses: actions/upload-artifact@v4
