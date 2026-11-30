@@ -34,14 +34,16 @@ public final class CameraDiscovery {
                 if(local==null){l.onComplete("Rede IPv4 não encontrada.");return;}
                 l.onProgress("Wi-Fi: "+local+" /"+prefix+" • procurando serviços ONVIF e portas RTSP...");
                 discoverOnvif(network,l);
-                if(!cancelled)probe(network,"192.168.169.1",l);
+                if(!cancelled && local.startsWith("192.168.169."))probe(network,"192.168.169.1",l);
                 // Limita a 254 endereços para evitar varredura excessiva em redes grandes.
                 byte[] b=InetAddress.getByName(local).getAddress();
                 int base=((b[0]&255)<<24)|((b[1]&255)<<16)|((b[2]&255)<<8)|(b[3]&255);
-                int mask=prefix>=24?(-1 << (32-prefix)):0xffffff00;
+                int boundedPrefix=Math.max(24,Math.min(32,prefix));
+                int mask=boundedPrefix==32?-1:(-1 << (32-boundedPrefix));
                 int net=base&mask;
+                int hostLimit=boundedPrefix>=31?0:(1 << (32-boundedPrefix))-1;
                 List<Future<?>> tasks=new ArrayList<>();
-                for(int host=1;host<255&&!cancelled;host++){
+                for(int host=1;host<hostLimit&&!cancelled;host++){
                     final int addr=net|host;
                     final String ip=((addr>>>24)&255)+"."+((addr>>>16)&255)+"."+((addr>>>8)&255)+"."+(addr&255);
                     if(ip.equals(local))continue;
@@ -56,6 +58,7 @@ public final class CameraDiscovery {
     private void probe(Network network,String ip,Listener l){
         if(cancelled)return;
         StringBuilder found=new StringBuilder();
+        boolean rtspConfirmed=false;
         int[] ports={554,8554,80,8080,8899};
         for(int port:ports){
             if(cancelled)return;
@@ -63,16 +66,16 @@ public final class CameraDiscovery {
                 socket.connect(new InetSocketAddress(ip,port),180);
                 if(found.length()>0)found.append(", ");
                 found.append(port);
-                if(port==554||port==8554){String response=rtspOptions(socket,ip,port);if(response.startsWith("RTSP/"))found.append(" (RTSP respondeu)");}
+                if(port==554||port==8554){String response=rtspOptions(socket,ip,port);if(response.startsWith("RTSP/")){found.append(" (RTSP respondeu)");rtspConfirmed=true;}}
             }catch(Exception ignored){}
         }
-        if(found.length()>0&&reported.add(ip))l.onFound(ip,"Portas TCP abertas: "+found+". RTSP/ONVIF não confirmados.");
+        if(rtspConfirmed&&reported.add(ip))l.onFound(ip,"Servidor RTSP respondeu nas portas: "+found+". Identidade e vídeo ainda não verificados.");
     }
     private String rtspOptions(Socket socket,String ip,int port){
         try{
             socket.setSoTimeout(400);
             OutputStream out=socket.getOutputStream();
-            out.write(("OPTIONS rtsp://"+ip+":"+port+"/ RTSP/1.0\\r\\nCSeq: 1\\r\\nUser-Agent: CentralV720\\r\\n\\r\\n").getBytes("US-ASCII"));
+            out.write(("OPTIONS rtsp://"+ip+":"+port+"/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: CentralV720\r\n\r\n").getBytes("US-ASCII"));
             out.flush();
             byte[] b=new byte[128];int n=socket.getInputStream().read(b);
             return n>0?new String(b,0,n,"US-ASCII"):"";
