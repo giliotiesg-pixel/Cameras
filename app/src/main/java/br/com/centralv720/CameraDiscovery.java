@@ -32,9 +32,9 @@ public final class CameraDiscovery {
                 String local=null;int prefix=24;
                 for(LinkAddress a:lp.getLinkAddresses())if(a.getAddress() instanceof Inet4Address){local=a.getAddress().getHostAddress();prefix=a.getPrefixLength();break;}
                 if(local==null){l.onComplete("Rede IPv4 não encontrada.");return;}
-                l.onProgress("Wi-Fi: "+local+" /"+prefix+" • procurando serviços ONVIF e portas RTSP...");
+                l.onProgress("Wi-Fi: "+local+" /"+prefix+" • inventariando dispositivos e serviços ONVIF/RTSP...");
                 discoverOnvif(network,l);
-                if(!cancelled && local.startsWith("192.168.169."))probe(network,"192.168.169.1",l);
+                
                 // Limita a 254 endereços para evitar varredura excessiva em redes grandes.
                 byte[] b=InetAddress.getByName(local).getAddress();
                 int base=((b[0]&255)<<24)|((b[1]&255)<<16)|((b[2]&255)<<8)|(b[3]&255);
@@ -50,7 +50,7 @@ public final class CameraDiscovery {
                     tasks.add(executor.submit(()->probe(network,ip,l)));
                 }
                 for(Future<?> f:tasks){if(cancelled)break;try{f.get(3,TimeUnit.SECONDS);}catch(Exception ignored){}}
-                if(!cancelled)l.onComplete("Busca concluída. "+reported.size()+" dispositivo(s) com serviços encontrados. Porta aberta não confirma câmera ou vídeo.");
+                if(!cancelled)l.onComplete("Busca concluída. "+reported.size()+" dispositivo(s) detectado(s). Equipamentos silenciosos podem não aparecer; porta aberta não confirma câmera ou vídeo.");
             }catch(Exception e){l.onComplete("Erro de rede: "+e.getMessage());}
             finally{executor.shutdown();}
         },"camera-discovery").start();
@@ -59,17 +59,21 @@ public final class CameraDiscovery {
         if(cancelled)return;
         StringBuilder found=new StringBuilder();
         boolean rtspConfirmed=false;
-        int[] ports={554,8554,80,8080,8899};
+        boolean reachable=false;
+        int[] ports={554,8554,80,443,8080,8899,8000,37777,34567};
         for(int port:ports){
             if(cancelled)return;
             try(Socket socket=network.getSocketFactory().createSocket()){
                 socket.connect(new InetSocketAddress(ip,port),180);
+                reachable=true;
                 if(found.length()>0)found.append(", ");
                 found.append(port);
                 if(port==554||port==8554){String response=rtspOptions(socket,ip,port);if(response.startsWith("RTSP/")){found.append(" (RTSP respondeu)");rtspConfirmed=true;}}
-            }catch(Exception ignored){}
+            }catch(ConnectException e){if(e.getMessage()!=null && e.getMessage().toLowerCase(Locale.ROOT).contains("refused"))reachable=true;}catch(Exception ignored){}
         }
-        if(rtspConfirmed&&reported.add(ip))l.onFound(ip,"Servidor RTSP respondeu nas portas: "+found+". Identidade e vídeo ainda não verificados.");
+        if(cancelled)return;
+        if(rtspConfirmed){reported.add(ip);l.onFound(ip,"Servidor RTSP respondeu nas portas: "+found+". Identidade e vídeo ainda não verificados.");}
+        else if(reachable&&reported.add(ip))l.onFound(ip,"Dispositivo detectado; portas abertas: "+(found.length()==0?"nenhuma testada":found.toString())+". Tipo desconhecido; pode usar protocolo proprietário.");
     }
     private String rtspOptions(Socket socket,String ip,int port){
         try{
