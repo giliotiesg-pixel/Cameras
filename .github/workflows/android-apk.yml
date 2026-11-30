@@ -1,6 +1,8 @@
 name: Gerar APK Android
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
 jobs:
@@ -22,6 +24,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+      - name: Auditoria Android Lint e testes
+        run: gradle --no-daemon lintDebug testDebugUnitTest
+      - name: Publicar relatorio Lint
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Central-V720-Lint
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: warn
       - name: Compilar APK
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
